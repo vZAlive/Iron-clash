@@ -37,7 +37,7 @@ try {
   await host.evaluate(() => { GAME.me.pos.set(0, 0, -24); GAME.me.yaw = 0; });
   await guest.evaluate(() => { GAME.me.pos.set(0, 0, -4); GAME.me.yaw = Math.PI; });
   await host.waitForTimeout(1500);
-  await host.evaluate(() => GAME.fire(true));
+  await host.evaluate(() => { GAME.me.weapon = 0; GAME.fire(true); }); // machine gun (the APC default needs hold-and-release)
   await until(guest, () => GAME.me.hp < GAME.me.max, 'multiplayer: damage syncs');
   check(errors.length === 0, `no page errors or missing files ${errors.join(' | ')}`);
 } catch (e) { check(false, e.message + ' ' + errors.join(' | ')); }
