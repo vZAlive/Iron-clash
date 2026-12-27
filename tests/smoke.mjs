@@ -4,8 +4,10 @@ const url = process.argv[2];
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-features=WebRtcHideLocalIpsWithMdns', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] });
 const errors = [];
 const check = (ok, what) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}`); if (!ok) process.exitCode = 1; };
-async function open(name, options) {
+async function open(name, options, settings = { gfx: '0' }) {
   const page = await (await browser.newContext(options)).newPage();
+  await page.addInitScript(s => { if (!localStorage.getItem('ironclash')) localStorage.setItem('ironclash', JSON.stringify(s)); }, settings);
+  page.on('console', m => { if (m.type() === 'error') errors.push(`${name}: ${m.text().slice(0, 300)}`); });
   page.on('pageerror', e => errors.push(`${name}: ${e.message}`));
   page.on('response', r => { if (r.status() >= 400) errors.push(`${name}: ${r.status()} ${r.url()}`); });
   await page.goto(url);
@@ -39,6 +41,54 @@ try {
   await host.waitForTimeout(1500);
   await host.evaluate(() => { GAME.me.weapon = 0; GAME.fire(true); }); // machine gun (the APC default needs hold-and-release)
   await until(guest, () => GAME.me.hp < GAME.me.max, 'multiplayer: damage syncs');
+  await host.close(); await guest.close();
+
+  // Joystick Control Mode on a small phone, with real multi-touch
+  const joy = await open('joystick phone', { viewport: { width: 740, height: 360 }, isMobile: true, hasTouch: true });
+  await joy.click('#bSettings'); await joy.selectOption('#s_controls', 'joystick'); await joy.click('#settings [data-back]');
+  await joy.reload(); await joy.waitForFunction(() => window.GAME && GAME.state === 'MAIN_MENU', null, { timeout: 90000 });
+  check(await joy.evaluate(() => document.body.classList.contains('joymode')), 'joystick: choice is remembered');
+  await joy.click('#bPlay'); await joy.click('#mPractice'); await joy.waitForTimeout(1000);
+  const shown = await joy.evaluate(() => [...document.querySelectorAll('.tbtn')].filter(b => b.offsetParent).map(b => b.dataset.k).sort().join());
+  check(shown === 'drift,fire,mine', `joystick: exactly three buttons (${shown})`);
+  const centre = async sel => { const b = await joy.locator(sel).boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2, r: b.width / 2 }; };
+  const stick = await centre('#stick'), fire = await centre('#tFire'), drift = await centre('#tDrift'), mine = await centre('#tMine');
+  const cdp = await joy.context().newCDPSession(joy);
+  const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([p, id, dx = 0, dy = 0]) => ({ x: p.x + dx, y: p.y + dy, id })) });
+  const pad = () => joy.evaluate(() => ({ ...GAME.pad }));
+  const R = stick.r;
+  await touch('touchStart', [[stick, 1]]);
+  await touch('touchMove', [[stick, 1, 0, -R]]); let p = await pad(); check(p.gas === 1 && !p.rev && !p.steer, 'joystick: up accelerates');
+  await touch('touchMove', [[stick, 1, 0, R]]); p = await pad(); check(p.rev === 1 && !p.gas, 'joystick: down brakes / reverses');
+  await touch('touchMove', [[stick, 1, -R, 0]]); p = await pad(); check(p.steer === -1 && !p.gas && !p.rev, 'joystick: sideways steers');
+  await touch('touchMove', [[stick, 1, R * .7, -R * .7]]); p = await pad(); check(p.gas === 1 && p.steer > .7, 'joystick: diagonal drives and steers');
+  await touch('touchMove', [[stick, 1, 0, -R]]);
+  const before = await joy.evaluate(() => ({ z: GAME.me.pos.z, ammo: GAME.me.ammo[0] }));
+  await touch('touchStart', [[stick, 1, 0, -R], [fire, 2]]);
+  await touch('touchStart', [[stick, 1, 0, -R], [fire, 2], [drift, 3]]);
+  await joy.waitForTimeout(2500);
+  p = await pad(); check(p.gas === 1 && p.fire === 1 && p.drift === 1, 'joystick: stick + fire + drift together');
+  check(await joy.evaluate(b => GAME.me.pos.z > b.z + 2 && GAME.me.ammo[0] < b.ammo, before), 'joystick: car moves and weapon fires');
+  await touch('touchEnd', []); p = await pad(); check(Object.values(p).every(v => !v), 'joystick: neutral after release');
+  await touch('touchStart', [[mine, 4]]); await touch('touchEnd', []);
+  await until(joy, () => GAME.me.mineCool > 0, 'joystick: mine deploys');
+  for (let i = 0; i < 3; i++) {
+    const ammo = await joy.evaluate(() => GAME.me.ammo[0]);
+    await touch('touchStart', [[fire, 5]]); await touch('touchEnd', []);
+    await until(joy, `GAME.me.ammo[0] < ${ammo}`, `joystick: quick tap ${i + 1} fires`);
+    await joy.waitForTimeout(300);
+  }
+  check(await joy.evaluate(() => scrollX === 0 && scrollY === 0 && visualViewport.scale === 1), 'joystick: page did not scroll or zoom');
+  if (process.env.SHOT) await joy.screenshot({ path: process.env.SHOT + '/joy.png' });
+  await joy.click('#bPause'); await joy.click('#bPauseSettings'); await joy.selectOption('#s_controls', 'classic'); await joy.click('#settings [data-back]'); await joy.click('#bResume');
+  check(await joy.isVisible('#tGas') && await joy.isVisible('#tBoost'), 'joystick: original controls come back');
+  await joy.close();
+
+  // high-end graphics pipeline must compile without shader errors
+  const gfx = await open('ultra graphics', { viewport: { width: 640, height: 360 } }, { gfx: '3' });
+  await gfx.click('#bPlay'); await gfx.click('#mPractice'); await gfx.waitForTimeout(6000);
+  check(await gfx.evaluate(() => GAME.post), 'graphics: post-processing active');
+
   check(errors.length === 0, `no page errors or missing files ${errors.join(' | ')}`);
 } catch (e) { check(false, e.message + ' ' + errors.join(' | ')); }
 await browser.close();

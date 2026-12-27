@@ -8,9 +8,12 @@ const touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoint
 const r2 = v => Math.round(v * 100) / 100;
 
 /* ---------- settings ---------- */
-const defaults = { name: 'Driver' + (100 + Math.random() * 900 | 0), car: 0, quality: touch ? 1 : 2, sfx: 80, music: 30, aim: 100, steer: 100, camDist: 100, fps: false, respawn: 15, shake: true };
+const defaults = { name: 'Driver' + (100 + Math.random() * 900 | 0), car: 0, gfx: 'auto', controls: 'classic', sfx: 80, music: 30, aim: 100, steer: 100, camDist: 100, fps: false, respawn: 15, shake: true };
 let cfg = Object.assign({}, defaults);
 try { Object.assign(cfg, JSON.parse(localStorage.getItem('ironclash') || '{}')); } catch (e) { /* storage blocked */ }
+// Auto picks a starting level from the device; the frame loop lowers it if the frame rate drops.
+const autoLevel = () => !touch ? 2 : (navigator.deviceMemory || 4) >= 6 && (navigator.hardwareConcurrency || 4) >= 8 ? 2 : 1;
+let level = cfg.gfx === 'auto' ? autoLevel() : clamp(+cfg.gfx || 0, 0, 3);
 const save = () => { try { localStorage.setItem('ironclash', JSON.stringify(cfg)); } catch (e) { /* storage blocked */ } };
 
 /* ---------- weapons ---------- */
@@ -22,7 +25,7 @@ const WEAPONS = [
 const MINE = { cd: 8, life: 25, dmg: 240, radius: 3.2 };
 
 /* ---------- renderer & scenes ---------- */
-let renderer, scene, camera, composer, bloom, sun, world, fx, envMap;
+let renderer, scene, camera, pipeline, sun, world, fx, envMap, air;
 let garage, garageCam, garageCar = null;
 let state = 'LOADING', mode = 'free', online = false, pendingMode = 'free';
 const me = makePlayer(0), foe = makePlayer(1);
@@ -37,9 +40,10 @@ function makePlayer(i) {
 }
 
 function boot() {
-  renderer = new T.WebGLRenderer({ canvas: $('view'), antialias: !touch, powerPreference: 'high-performance' });
-  renderer.outputEncoding = T.sRGBEncoding; renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = .92;
+  renderer = new T.WebGLRenderer({ canvas: $('view'), antialias: level === 0 && !touch, powerPreference: 'high-performance' });
+  renderer.outputEncoding = T.sRGBEncoding; renderer.toneMappingExposure = .95;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
+  pipeline = new GFX.Pipeline(renderer);
   const steps = [
     ['Forging textures…', () => A.materials()],
     ['Lighting the sky…', () => { envMap = A.environment(renderer); }],
@@ -56,31 +60,27 @@ function boot() {
 }
 
 function buildScene() {
-  scene = new T.Scene(); scene.environment = envMap; scene.fog = new T.FogExp2(0x8d7265, .0052);
+  scene = new T.Scene(); scene.environment = envMap; scene.fog = new T.FogExp2(0x8d7265, .0048);
   camera = new T.PerspectiveCamera(62, 1, .3, 900);
   scene.add(A.sky());
-  scene.add(new T.HemisphereLight(0xaec2e8, 0x4a3a2c, .55));
-  sun = new T.DirectionalLight(0xffd0a0, 2.1); sun.position.set(45, 55, -30); scene.add(sun, sun.target);
-  const c = sun.shadow.camera; c.left = c.bottom = -42; c.right = c.top = 42; c.far = 190; sun.shadow.bias = -.0005; sun.shadow.normalBias = .03;
-  world = A.buildArena(scene, cfg.quality > 0);
-  fx = new FX(scene, cfg.quality);
+  scene.add(new T.HemisphereLight(0x9db6e8, 0x54402e, .42));
+  sun = new T.DirectionalLight(0xffc48a, 2.7); sun.position.copy(GFX.SUN).multiplyScalar(80); scene.add(sun, sun.target);
+  const c = sun.shadow.camera; c.left = c.bottom = -38; c.right = c.top = 38; c.far = 200; sun.shadow.bias = -.0005; sun.shadow.normalBias = .03;
+  world = A.buildArena(scene, level > 0);
+  fx = new FX(scene, Math.min(level, 2));
+  air = GFX.atmosphere(scene, world, level);
   pickups = world.pickups.map(([x, y, z], i) => {
     const type = i % 5, mesh = A.makePickup(type); mesh.position.set(x, y, z); scene.add(mesh);
     return { i, type, x, y, z, mesh, on: true, timer: 0 };
   });
   buildProjectilePool();
-  if (T.UnrealBloomPass && T.EffectComposer) {
-    composer = new T.EffectComposer(renderer);
-    composer.addPass(new T.RenderPass(scene, camera));
-    bloom = new T.UnrealBloomPass(new T.Vector2(512, 256), .55, .45, .88); composer.addPass(bloom);
-    composer.addPass(new T.ShaderPass(T.GammaCorrectionShader));
-  }
 }
 function buildGarage() {
   garage = new T.Scene(); garage.environment = envMap; garage.background = new T.Color(0x0b0d11); garage.fog = new T.Fog(0x0b0d11, 16, 40);
   garageCam = new T.PerspectiveCamera(36, 1, .1, 100);
   const M = A.materials();
-  const floor = new T.Mesh(new T.CircleGeometry(30, 48), M.concrete); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; garage.add(floor);
+  const floorMat = M.concrete.clone(); floorMat.roughness = .42; floorMat.metalness = .3; floorMat.color.set(0x5a5d66);
+  const floor = new T.Mesh(new T.CircleGeometry(30, 48), floorMat); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; garage.add(floor);
   const pod = new T.Mesh(new T.CylinderGeometry(4.3, 4.6, .35, 48), M.plate); pod.position.y = .17; pod.receiveShadow = true; garage.add(pod);
   const ring = new T.Mesh(new T.TorusGeometry(4.45, .05, 8, 80), new T.MeshBasicMaterial({ color: 0xff8a1f })); ring.rotation.x = Math.PI / 2; ring.position.y = .36; garage.add(ring);
   for (let i = 0; i < 9; i++) {
@@ -100,22 +100,32 @@ function showCar(type) {
 
 /* ---------- settings ---------- */
 function applySettings() {
-  const q = +cfg.quality;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, [.8, 1.25, 1.75][q]));
-  renderer.shadowMap.enabled = q > 0;
-  const size = q === 2 && !touch ? 2048 : 1024;
+  renderer.shadowMap.enabled = level > 0;
+  const size = [1024, 1024, touch ? 1536 : 2048, touch ? 2048 : 4096][level];
   if (sun.shadow.mapSize.x !== size) { sun.shadow.mapSize.set(size, size); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
-  sun.castShadow = q > 0;
-  scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => m.needsUpdate = true); });
-  const useBloom = q === 2 && !!composer; fx.smoke.mat.uniforms.lin.value = fx.fire.mat.uniforms.lin.value = useBloom ? 2.2 : 1;
+  sun.castShadow = level > 0;
+  const post = pipeline.supported && level > 0;
+  renderer.toneMapping = post ? T.NoToneMapping : T.ACESFilmicToneMapping; // the post pass tone-maps HDR itself
+  scene.fog.color.set(0x8d7265); if (post) scene.fog.color.convertSRGBToLinear();
+  air.setLevel(level);
+  for (const s of [scene, garage]) s.traverse(o => { if (o.material) [].concat(o.material).forEach(m => m.needsUpdate = true); });
+  fx.smoke.mat.uniforms.lin.value = fx.fire.mat.uniforms.lin.value = post ? 2.2 : 1;
+  renderScale = 1;
   Snd.volume(cfg.sfx / 100, cfg.music / 100);
   $('fps').hidden = !cfg.fps;
+  applyControls();
   resize();
+}
+function applyControls() {
+  releaseInput();
+  document.body.classList.toggle('joymode', cfg.controls === 'joystick');
 }
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
+  const ratio = Math.min(window.devicePixelRatio || 1, [.85, 1.15, 1.4, 1.9][level]) * renderScale;
+  renderer.setPixelRatio(ratio);
   renderer.setSize(w, h, false);
-  if (composer) { composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(w, h); }
+  pipeline.setup(level, Math.floor(w * ratio), Math.floor(h * ratio));
   for (const c of [camera, garageCam]) if (c) { c.aspect = w / h; c.updateProjectionMatrix(); }
 }
 
@@ -177,10 +187,16 @@ function bindUI() {
   on('bFull', toggleFullscreen); on('bFullMenu', toggleFullscreen);
   $('nameIn').value = cfg.name;
   $('nameIn').addEventListener('change', e => { cfg.name = e.target.value.replace(/[<>]/g, '').trim().slice(0, 14) || defaults.name; e.target.value = cfg.name; save(); });
-  for (const key of ['quality', 'sfx', 'music', 'aim', 'steer', 'camDist', 'respawn', 'fps', 'shake']) {
+  for (const key of ['gfx', 'controls', 'sfx', 'music', 'aim', 'steer', 'camDist', 'respawn', 'fps', 'shake']) {
     const el = $('s_' + key), check = el.type === 'checkbox';
     if (check) el.checked = cfg[key]; else el.value = cfg[key];
-    el.addEventListener('input', () => { cfg[key] = check ? el.checked : +el.value; save(); key === 'quality' ? applySettings() : (Snd.volume(cfg.sfx / 100, cfg.music / 100), $('fps').hidden = !cfg.fps); });
+    const text = key === 'gfx' || key === 'controls';
+    el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
+      cfg[key] = check ? el.checked : text ? el.value : +el.value; save();
+      if (key === 'gfx') { level = cfg.gfx === 'auto' ? autoLevel() : +cfg.gfx; applySettings(); }
+      else if (key === 'controls') applyControls();
+      else { Snd.volume(cfg.sfx / 100, cfg.music / 100); $('fps').hidden = !cfg.fps; }
+    });
   }
   A.SPECS.forEach((s, i) => {
     const b = document.createElement('button'); b.className = 'carTab'; b.innerHTML = `<b>${s.name}</b><small>${s.cls}</small>`;
@@ -375,8 +391,8 @@ function checkRematch() {
 
 /* ---------- input ---------- */
 const keys = {}, pad = { steer: 0, gas: 0, rev: 0, drift: 0, fire: 0, boost: 0 };
-let mouseFire = false, aimOff = 0, aimPitch = 0, aimIdle = 0;
-function releaseInput() { for (const k in keys) keys[k] = false; for (const k in pad) pad[k] = 0; mouseFire = false; me.charge = 0; resetStick(); document.querySelectorAll('.tbtn').forEach(b => b.classList.remove('down')); }
+let fireTap = 0, mouseFire = false, aimOff = 0, aimPitch = 0, aimIdle = 0;
+function releaseInput() { for (const k in keys) keys[k] = false; for (const k in pad) pad[k] = 0; mouseFire = false; fireTap = 0; me.charge = 0; resetStick(); document.querySelectorAll('.tbtn').forEach(b => b.classList.remove('down')); }
 let resetStick = () => {};
 function addAim(dx, dy) { aimOff = wrap(aimOff - dx * .0028 * cfg.aim / 100); aimPitch = clamp(aimPitch + dy * .002 * cfg.aim / 100, -.15, .35); aimIdle = 0; }
 function bindInput() {
@@ -409,9 +425,15 @@ function bindInput() {
   const moveStick = e => {
     const r = stick.getBoundingClientRect(), R = r.width / 2;
     let x = (e.clientX - r.left - R) / R, y = (e.clientY - r.top - R) / R; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; }
-    knob.style.transform = `translate(${x * R * .65}px,${y * R * .65}px)`; pad.steer = clamp(x * 1.15 * cfg.steer / 100, -1, 1);
+    knob.style.transform = `translate(${x * R * .65}px,${y * R * .65}px)`;
+    if (cfg.controls !== 'joystick') { pad.steer = clamp(x * 1.15 * cfg.steer / 100, -1, 1); return; }
+    // one stick drives everything: up/down = throttle and brake/reverse, left/right = steering
+    const axis = (v, full) => Math.sign(v) * clamp((Math.abs(v) - .14) / (full - .14), 0, 1); // dead zone, diagonals reach full
+    pad.steer = clamp(axis(x, .8) * cfg.steer / 100, -1, 1);
+    pad.gas = Math.max(0, axis(-y, .68)); pad.rev = Math.max(0, axis(y, .68));
+    stick.dataset.dir = pad.gas ? 'fwd' : pad.rev ? 'back' : '';
   };
-  resetStick = () => { sid = null; pad.steer = 0; knob.style.transform = ''; };
+  resetStick = () => { sid = null; pad.steer = 0; if (cfg.controls === 'joystick') pad.gas = pad.rev = 0; stick.dataset.dir = ''; knob.style.transform = ''; };
   stick.addEventListener('pointerdown', e => { if (sid !== null) return; sid = e.pointerId; stick.setPointerCapture(sid); moveStick(e); });
   stick.addEventListener('pointermove', e => { if (e.pointerId === sid) moveStick(e); });
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) stick.addEventListener(ev, e => { if (e.pointerId === sid) resetStick(); });
@@ -420,12 +442,17 @@ function bindInput() {
     b.addEventListener('pointerdown', e => {
       e.preventDefault(); if (state !== 'PLAYING') return;
       id = e.pointerId; lx = e.clientX; ly = e.clientY; b.setPointerCapture(id); b.classList.add('down');
+      if (k === 'fire') fireTap = .15;
       if (k in pad) pad[k] = 1; else if (k === 'mine') useMine(); else if (k === 'swap') swap(); else if (k === 'reload') reload();
       if (navigator.vibrate) navigator.vibrate(12);
     });
     b.addEventListener('pointermove', e => { if (e.pointerId === id && k === 'fire') { addAim(e.clientX - lx, e.clientY - ly); lx = e.clientX; ly = e.clientY; } });
     for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, e => { if (e.pointerId !== id) return; id = null; b.classList.remove('down'); if (k in pad) pad[k] = 0; });
   });
+  // stop the browser scrolling, zooming or opening menus while driving
+  for (const ev of ['touchstart', 'touchmove', 'touchend']) $('touch').addEventListener(ev, e => e.cancelable && e.preventDefault(), { passive: false });
+  document.addEventListener('touchmove', e => { if (state === 'PLAYING' && e.cancelable) e.preventDefault(); }, { passive: false });
+  for (const ev of ['gesturestart', 'gesturechange', 'dblclick']) document.addEventListener(ev, e => { if (inMatch()) e.preventDefault(); }, { passive: false });
   let aid = null, ax = 0, ay = 0; // drag empty screen space to aim
   view.addEventListener('pointerdown', e => { if (!touch || state !== 'PLAYING') return; goFullscreen(); if (aid === null) { aid = e.pointerId; ax = e.clientX; ay = e.clientY; view.setPointerCapture(aid); } });
   view.addEventListener('pointermove', e => { if (e.pointerId === aid) { addAim((e.clientX - ax) * 1.4, e.clientY - ay); ax = e.clientX; ay = e.clientY; } });
@@ -507,8 +534,8 @@ function drive(p, dt) {
   const before = vf;
   p.braking = false;
   if (p.ground) {
-    if (gas || p.boosting) vf += (vf < 0 ? s.brake : acc * clamp(1.25 - vf / top, 0, 1) * (p.boosting ? 1.9 : 1)) * dt;
-    if (rev) { if (vf > .8) { vf -= s.brake * dt; p.braking = true; } else vf = Math.max(vf - acc * .65 * dt, -s.speed * .38); }
+    if (gas || p.boosting) vf += (vf < 0 ? s.brake : acc * clamp(1.25 - vf / top, 0, 1) * (p.boosting ? 1.9 : 1)) * (p.boosting ? 1 : gas) * dt;
+    if (rev) { if (vf > .8) { vf -= s.brake * rev * dt; p.braking = true; } else vf = Math.max(vf - acc * .65 * rev * dt, -s.speed * .38); }
     if (!gas && !rev && !p.boosting) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 5 * dt);
     if (vf > top) vf -= (vf - top) * dt * 2.5;
     if (hand) { vf -= vf * .45 * dt; p.braking = true; }
@@ -556,9 +583,10 @@ function animateCar(p, dt) {
   u.wheels.forEach((w, i) => { w.userData.spin.rotation.x = p.wheelSpin; if (i < 2) w.rotation.y = p.steer * .48; w.position.y = s.wheel - (p.ground ? 0 : .18); });
   u.turret.rotation.y = p.aim; u.weapons.forEach((w, i) => w.visible = i === p.weapon);
   u.barrels.position.z += (.25 - u.barrels.position.z) * Math.min(1, dt * 12);
-  u.tail.emissiveIntensity = p.braking ? 3.5 : .7;
+  u.tail.emissiveIntensity = p.braking ? 2.8 : .45;
   u.shield.visible = p.buffs.shield > 0 || p.invuln > 0; u.shield.rotation.y += dt * 2;
-  u.beam.visible = p.ground && p.pos.y < .2;
+  u.beam.visible = p.ground && p.pos.y < .2 && level < 2 || (p !== me && p.ground && p.pos.y < .2);
+  u.contact.visible = p.ground;
   if (!p.alive) return;
   const world_ = (x, y, z) => new V3(x, y, z).applyEuler(p.car.rotation).add(p.pos);
   // tyre smoke and skid marks
@@ -615,7 +643,8 @@ function fire(dt) { // local player's trigger handling
   const W = WEAPONS[me.weapon];
   me.cool = Math.max(0, me.cool - dt); me.mineCool = Math.max(0, me.mineCool - dt);
   if (me.reloading) { me.reloading = Math.max(0, me.reloading - dt); if (!me.reloading) me.ammo[me.weapon] = W.mag; }
-  const trigger = state === 'PLAYING' && me.alive && (mouseFire || pad.fire || keys.KeyF);
+  const trigger = state === 'PLAYING' && me.alive && (mouseFire || pad.fire || fireTap > 0 || keys.KeyF);
+  fireTap = me.weapon === 2 || !me.cool ? 0 : Math.max(0, fireTap - dt); // a quick tap is never lost between frames
   if (me.weapon === 2) { // hold to charge, release to fire
     if (trigger && !me.cool && !me.reloading && me.ammo[2] > 0) { me.charge = Math.min(1, me.charge + dt / 1.2); return; }
     if (!me.charge || state !== 'PLAYING' || !me.alive) { me.charge = 0; return; }
@@ -867,7 +896,7 @@ function updateCamera(dt) {
   camera.lookAt(camLook);
   const fov = 62 + (me.boosting ? 13 : 0) + clamp(Math.hypot(me.vel.x, me.vel.z) - 25, 0, 30) * .25;
   camera.fov += (fov - camera.fov) * Math.min(1, dt * 5); camera.updateProjectionMatrix();
-  sun.position.set(me.pos.x + 45, 55, me.pos.z - 30); sun.target.position.set(me.pos.x, 0, me.pos.z);
+  sun.position.copy(GFX.SUN).multiplyScalar(80).add(me.pos).setY(GFX.SUN.y * 80); sun.target.position.set(me.pos.x, 0, me.pos.z);
 }
 
 /* ---------- HUD ---------- */
@@ -924,7 +953,7 @@ function drawRadar(enemy) {
 }
 
 /* ---------- main loop ---------- */
-let last = 0, netTimer = 0, fpsN = 0, fpsT = 0, slow = 0;
+let last = 0, netTimer = 0, fpsN = 0, fpsT = 0, slow = 0, renderScale = 1;
 function step(dt, t) {
   const frozen = state === 'PAUSED' && !online; // only practice can truly pause
   if (frozen) return;
@@ -952,10 +981,15 @@ function frame(ms) {
   fpsN++; if (ms - fpsT > 500) { $('fps').textContent = Math.round(fpsN * 1000 / (ms - fpsT)) + ' FPS'; fpsN = 0; fpsT = ms; }
   if (inMatch()) {
     step(dt, t);
-    // adaptive resolution: lower it if the device cannot keep up
-    slow = raw > 1 / 30 ? slow + raw : Math.max(0, slow - raw);
-    if (slow > 3 && renderer.getPixelRatio() > .65) { renderer.setPixelRatio(renderer.getPixelRatio() - .15); resize(); slow = 0; }
-    if (+cfg.quality === 2 && composer) composer.render(); else renderer.render(scene, camera);
+    // adaptive quality: drop resolution first, then (in Auto) a whole level
+    slow = raw > 1 / 36 ? slow + Math.min(raw, .25) : Math.max(0, slow - raw);
+    if (slow > 3) {
+      slow = 0;
+      if (renderScale > .72) { renderScale -= .14; resize(); }
+      else if (cfg.gfx === 'auto' && level > 0) { level--; applySettings(); renderScale = .86; resize(); }
+    }
+    air.update(dt, t, fx, camera, me.pos, me.yaw);
+    pipeline.render(scene, camera, { mode: 0, exposure: .95 });
   } else {
     Snd.drive(0, 0, 0, false, false); Snd.other(0, 0, false);
     if (garageCar) garageCar.rotation.y += dt * .4;
@@ -965,11 +999,11 @@ function frame(ms) {
     // keep the showcased car beside the menu panel on wide screens
     const w = window.innerWidth, h = window.innerHeight;
     if (wide) garageCam.setViewOffset(w, h, state === 'VEHICLE_SELECTION' ? w * .1 : -w * .18, 0, w, h); else garageCam.setViewOffset(w, h, 0, h * .12, w, h);
-    renderer.render(garage, garageCam);
+    pipeline.render(garage, garageCam, { mode: 1, exposure: 1 });
   }
 }
 
-window.GAME = { get state() { return state; }, me, foe, get score() { return score; }, keys, pad, Net, // debug / test hook
+window.GAME = { get state() { return state; }, get level() { return level; }, get post() { return pipeline.active; }, me, foe, get score() { return score; }, keys, pad, Net, // debug / test hook
   fire: v => mouseFire = v };
 window.addEventListener('load', boot);
 })();

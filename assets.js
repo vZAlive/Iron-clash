@@ -123,7 +123,7 @@ const A = (() => {
     const bumpy = (c, rx, ry, s, o) => std(Object.assign({ map: tex(c, rx, ry), normalMap: tex(normalFrom(c, s), rx, ry, false) }, o));
     const cont = ['#8e2f22', '#1f5273', '#3f6238', '#a4671b', '#6a6a70'].map(col => bumpy(corrugatedC(col), 3, 1, 2.5, { roughness: .6, metalness: .45 }));
     M = {
-      ground: bumpy(concreteC(), 26, 26, 2.2, { roughness: .93 }),
+      ground: bumpy(concreteC(), 26, 26, 2.6, { roughness: .86, color: 0xaaa49c }),
       road: bumpy(asphaltC(), 1, 16, 1.5, { roughness: .86 }),
       concrete: bumpy(concreteC(), 1, 1, 2.2, { roughness: .9 }),
       brick: bumpy(brickC(), 1, 1, 2, { roughness: .88 }),
@@ -141,36 +141,19 @@ const A = (() => {
       head: std({ color: 0xffffff, emissive: 0xfff1c8, emissiveIntensity: 2.2 }),
       lamp: std({ color: 0xffd08a, emissive: 0xffa640, emissiveIntensity: 2 })
     };
+    GFX.wetten(M.ground); GFX.wetten(M.road);
     return M;
   }
 
   /* ---------- sky / reflections ---------- */
-  function sky() {
-    const c = canvas(1024, 512, (g, w, h) => {
-      const gr = g.createLinearGradient(0, 0, 0, h);
-      gr.addColorStop(0, '#1c2b47'); gr.addColorStop(.3, '#566079'); gr.addColorStop(.45, '#c58a63'); gr.addColorStop(.5, '#e8a86a'); gr.addColorStop(.52, '#5c4d44'); gr.addColorStop(1, '#262322');
-      g.fillStyle = gr; g.fillRect(0, 0, w, h);
-      for (let i = 0; i < 220; i++) {
-        const x = R(0, w), y = R(60, 225), r = R(20, 80);
-        g.save(); g.translate(x, y); g.scale(2.6, .55);
-        const cg = g.createRadialGradient(0, 0, 0, 0, 0, r), lit = y > 165;
-        cg.addColorStop(0, lit ? 'rgba(255,190,140,.17)' : 'rgba(40,42,60,.22)'); cg.addColorStop(1, 'rgba(0,0,0,0)');
-        g.fillStyle = cg; g.fillRect(-r, -r, r * 2, r * 2); g.restore();
-      }
-      const s = g.createRadialGradient(700, 215, 0, 700, 215, 90);
-      s.addColorStop(0, '#fff8e0'); s.addColorStop(.1, '#ffd890'); s.addColorStop(1, 'rgba(255,140,60,0)');
-      g.fillStyle = s; g.fillRect(600, 120, 200, 200);
-    });
-    const t = new T.CanvasTexture(c); t.encoding = T.sRGBEncoding;
-    return new T.Mesh(new T.SphereGeometry(420, 32, 16), new T.MeshBasicMaterial({ map: t, side: T.BackSide, fog: false, depthWrite: false }));
-  }
+  const sky = () => GFX.sky();
   function environment(renderer) {
-    const s = new T.Scene(); s.add(sky());
-    for (let i = 0; i < 8; i++) {
-      const p = new T.Mesh(new T.PlaneGeometry(60, 14), new T.MeshBasicMaterial({ color: i % 2 ? 0xffffff : 0xffb070, side: T.DoubleSide }));
-      const a = i / 8 * Math.PI * 2; p.position.set(Math.cos(a) * 150, 70 + (i % 3) * 25, Math.sin(a) * 150); p.lookAt(0, 0, 0); s.add(p);
-    }
-    const pm = new T.PMREMGenerator(renderer), out = pm.fromScene(s, .02, 1, 600).texture; pm.dispose(); return out;
+    const s = new T.Scene(); s.add(GFX.sky(40));
+    const card = (x, y, z, w, h, color, k) => { const p = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ color: new T.Color(color).multiplyScalar(k), side: T.DoubleSide })); p.position.set(x, y, z); p.lookAt(0, 0, 0); s.add(p); };
+    // soft boxes and a dark skyline give paint and glass something structured to reflect
+    card(0, 120, 40, 90, 22, 0xbfd4ff, 1.4); card(-130, 45, 60, 22, 60, 0x9fb8ff, 1.6); card(120, 40, 90, 14, 55, 0xffc890, 2.2);
+    for (let i = 0; i < 22; i++) { const a = i / 22 * Math.PI * 2; card(Math.cos(a) * 190, 6, Math.sin(a) * 190, 34, 14 + (i * 7) % 30, 0x1a1512, 1); }
+    const pm = new T.PMREMGenerator(renderer), out = pm.fromScene(s, .015, 1, 900).texture; pm.dispose(); return out;
   }
 
   /* ---------- vehicles ---------- */
@@ -217,9 +200,9 @@ const A = (() => {
     materials();
     const S = SPECS[type], P = SHAPES[S.key], h = S.L / 2, W = S.W, wr = S.wheel;
     const root = new T.Group(), body = new T.Group(); root.add(body);
-    const paint = new T.MeshPhysicalMaterial({ color: S.color, metalness: .72, roughness: .28, clearcoat: 1, clearcoatRoughness: .06, envMapIntensity: 1.15 });
+    const paint = new T.MeshPhysicalMaterial({ color: S.color, metalness: .82, roughness: .24, clearcoat: 1, clearcoatRoughness: .03, envMapIntensity: 1.9 });
     const accent = new T.MeshPhysicalMaterial({ color: stripe || 0xeeeeee, metalness: .5, roughness: .35, clearcoat: 1 });
-    const tail = new T.MeshStandardMaterial({ color: 0x550000, emissive: 0xff1608, emissiveIntensity: .7 });
+    const tail = new T.MeshStandardMaterial({ color: 0x550000, emissive: 0xff1608, emissiveIntensity: .45 });
 
     // lower body with real wheel-arch cut-outs
     const zf = h * .63, zr = -h * .63, arch = wr * 1.18, base = S.clear;
@@ -331,7 +314,8 @@ const A = (() => {
     beam.rotation.x = -Math.PI / 2; beam.position.set(0, .06, h + 6.6); root.add(beam);
     const shield = new T.Mesh(new T.IcosahedronGeometry(h * 1.3, 2), new T.MeshBasicMaterial({ color: 0x39b8ff, wireframe: true, transparent: true, opacity: .14, blending: T.AdditiveBlending, depthWrite: false }));
     shield.position.y = 1; shield.visible = false; root.add(shield);
-    root.userData = { body, wheels, turret, barrels, weapons: [gun, rocket, energy], paint, accent, tail, shield, beam, spec: S };
+    const contact = GFX.contactShadow(W * 1.75, S.L * 1.4); root.add(contact);
+    root.userData = { contact, body, wheels, turret, barrels, weapons: [gun, rocket, energy], paint, accent, tail, shield, beam, spec: S };
     return root;
   }
   let _beam, _blob;
