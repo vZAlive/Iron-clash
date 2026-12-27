@@ -58,7 +58,7 @@ try {
   check(await joy.evaluate(() => document.body.classList.contains('joymode')), 'joystick: choice is remembered');
   await joy.click('#bPlay'); await joy.click('#mPractice'); await joy.waitForTimeout(1000);
   const shown = await joy.evaluate(() => [...document.querySelectorAll('.tbtn')].filter(b => b.offsetParent).map(b => b.dataset.k).sort().join());
-  check(shown === 'drift,fire,mine', `joystick: exactly three buttons (${shown})`);
+  check(shown === 'boost,drift,fire,mine', `joystick: buttons shown (${shown})`);
   const centre = async sel => { const b = await joy.locator(sel).boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2, r: b.width / 2 }; };
   const stick = await centre('#stick'), fire = await centre('#tFire'), drift = await centre('#tDrift'), mine = await centre('#tMine');
   const cdp = await joy.context().newCDPSession(joy);
@@ -77,6 +77,12 @@ try {
   await joy.waitForTimeout(2500);
   p = await pad(); check(p.gas === 1 && p.fire === 1 && p.drift === 1, 'joystick: stick + fire + drift together');
   check(await joy.evaluate(b => GAME.me.pos.z > b.z + 2 && GAME.me.ammo[0] < b.ammo, before), 'joystick: car moves and weapon fires');
+  const boost = await centre('#tBoost');
+  await touch('touchEnd', []);
+  await touch('touchStart', [[stick, 1]]); await touch('touchMove', [[stick, 1, 0, -R]]);
+  const tank = await joy.evaluate(() => GAME.me.boost);
+  await touch('touchStart', [[stick, 1, 0, -R], [boost, 6]]);
+  await until(joy, `GAME.pad.boost === 1 && GAME.pad.gas === 1 && GAME.me.boosting && GAME.me.boost < ${tank}`, 'joystick: boost works while driving');
   await touch('touchEnd', []); p = await pad(); check(Object.values(p).every(v => !v), 'joystick: neutral after release');
   await touch('touchStart', [[mine, 4]]); await touch('touchEnd', []);
   await until(joy, () => GAME.me.mineCool > 0, 'joystick: mine deploys');

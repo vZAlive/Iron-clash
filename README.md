@@ -34,7 +34,7 @@ By default the free public PeerServer (matchmaking only) and Google STUN are use
 W/S drive and reverse, A/D steer, Space drift, Shift boost, mouse aim, left click or F shoot, 1/2/3 or Q weapon, R reload, E mine, Esc or P pause. Touch: joystick on the left, buttons on the right, drag FIRE or empty screen to aim.
 
 ## Joystick Control Mode
-Settings > Touch controls > **Joystick mode**. One stick: up accelerates, down brakes then reverses, sideways steers. Three buttons: Drift, Mine, Fire. It uses the car's main weapon; boost, weapon swap and manual reload are only in the original layout (reload still happens by itself). The choice is saved on the device. Touch screens only.
+Settings > Touch controls > **Joystick mode**. One stick: up accelerates, down brakes then reverses, sideways steers. Buttons: Drift, Boost, Mine, Fire. It uses the car's main weapon; weapon swap and manual reload are only in the original layout (reload still happens by itself). The choice is saved on the device. Touch screens only.
 
 ## Graphics quality
 Auto, Low, Medium, High, Ultra. Medium adds HDR bloom and anti-aliasing. High adds ambient occlusion, puddle reflections, light shafts and nearby lamp lights. Ultra raises samples and shadow and screen resolution. Auto lowers resolution, then the level, when the frame rate drops. This is rasterised rendering, not hardware ray tracing: reflections only show what is on screen, plus a sky environment map.
