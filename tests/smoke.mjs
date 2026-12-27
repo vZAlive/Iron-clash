@@ -41,6 +41,8 @@ try {
   await host.waitForTimeout(1500);
   await host.evaluate(() => { GAME.me.weapon = 0; GAME.fire(true); }); // machine gun (the APC default needs hold-and-release)
   await until(guest, () => GAME.me.hp < GAME.me.max, 'multiplayer: damage syncs');
+  const dbg = () => ({ state: GAME.state, level: GAME.level, me: [GAME.me.hp, ...GAME.me.pos.toArray().map(v => v | 0), +GAME.me.invuln.toFixed(1), GAME.me.ammo[0]], foe: [GAME.foe.hp, ...GAME.foe.pos.toArray().map(v => v | 0), +GAME.foe.invuln.toFixed(1)] });
+  console.log('      host', JSON.stringify(await host.evaluate(dbg)), '\n      guest', JSON.stringify(await guest.evaluate(dbg)));
   await host.close(); await guest.close();
 
   // Joystick Control Mode on a small phone, with real multi-touch
