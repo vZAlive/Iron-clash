@@ -33,7 +33,7 @@ const NET_CONFIG = {
 })();
 
 const Net = {
-  peer: null, conn: null, isHost: false, code: '', connected: false, lastRx: 0, ping: 0, timer: null, retryTimer: null, session: 0,
+  peer: null, conn: null, pending: null, guestToken: null, token: Math.random().toString(36).slice(2), isHost: false, code: '', connected: false, lastRx: 0, ping: 0, timer: null, retryTimer: null, session: 0,
   on: { status() {}, open() {}, data() {}, lost() {}, failed() {} },
 
   create() { this.close(); this.isHost = true; this._host(0); },
@@ -49,7 +49,9 @@ const Net = {
     this.on.status('Contacting matchmaking server…');
     peer.on('open', () => { if (s === this.session) this.on.status('Room open. Waiting for your friend…', this.code); });
     peer.on('connection', c => {
-      if (this.conn && this.conn.open) { c.on('open', () => { c.send({ t: 'full' }); setTimeout(() => c.close(), 500); }); return; }
+      const same = !!c.metadata && c.metadata.token === this.guestToken; // our own guest coming back
+      if (this.conn && this.conn.open && !same) { c.on('open', () => { c.send({ t: 'full' }); setTimeout(() => c.close(), 500); }); return; }
+      if (same && this.conn) { const old = this.conn; this.conn = null; try { old.close(); } catch (e) { /* already closed */ } }
       this._bind(c);
     });
     peer.on('disconnected', () => { if (s === this.session && !peer.destroyed) setTimeout(() => !peer.destroyed && peer.reconnect(), 1500); });
@@ -75,17 +77,26 @@ const Net = {
       if (!this.connected) this.on.failed(e.type === 'peer-unavailable' ? 'No room with code ' + code + '. Check the digits.' : 'Connection error: ' + e.type);
     });
   },
-  _connect() { this._bind(this.peer.connect(NET_CONFIG.prefix + this.code, { reliable: true, serialization: 'json' })); },
+  _connect() {
+    if (this.pending && this.pending !== this.conn) try { this.pending.close(); } catch (e) { /* never opened */ }
+    this.pending = this.peer.connect(NET_CONFIG.prefix + this.code, { reliable: true, serialization: 'json', metadata: { token: this.token } });
+    this._bind(this.pending);
+  },
   _bind(c) {
     const s = this.session;
     c.on('open', () => {
       if (s !== this.session) return;
       if (this.isHost && this.conn && this.conn !== c && this.conn.open) return c.close();
       this.conn = c; this.connected = true; this.lastRx = performance.now();
+      if (this.isHost) this.guestToken = c.metadata && c.metadata.token;
       clearInterval(this.retryTimer); this.retryTimer = null; clearInterval(this.timer);
+      let tick = performance.now();
       this.timer = setInterval(() => {
-        this.send({ t: 'ping', at: performance.now() });
-        if (performance.now() - this.lastRx > 9000) this._drop('Connection timed out');
+        const now = performance.now();
+        if (now - tick > 2500) this.lastRx = now; // this device froze (loading, app switch): not the network's fault
+        tick = now;
+        this.send({ t: 'ping', at: now });
+        if (now - this.lastRx > 15000) this._drop('Connection timed out');
       }, 1000);
       this.on.open();
     });
@@ -119,7 +130,7 @@ const Net = {
   close() {
     this.session++; clearInterval(this.timer); clearInterval(this.retryTimer); this.retryTimer = null;
     if (this.connected) this.send({ t: 'bye' });
-    this.connected = false; this.conn = null; this.ping = 0;
+    this.connected = false; this.conn = this.pending = this.guestToken = null; this.ping = 0;
     const p = this.peer; this.peer = null; if (p) setTimeout(() => p.destroy(), 150);
   }
 };

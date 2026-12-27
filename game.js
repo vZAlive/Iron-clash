@@ -49,7 +49,8 @@ function boot() {
     ['Lighting the sky…', () => { envMap = A.environment(renderer); }],
     ['Building the arena…', () => buildScene()],
     ['Tuning engines…', () => buildGarage()],
-    ['Ready', () => { applySettings(); bindUI(); bindInput(); setState('MAIN_MENU'); showCar(cfg.car); requestAnimationFrame(frame); }]
+    ['Warming up graphics…', () => { applySettings(); warmUp(); }],
+    ['Ready', () => { bindUI(); bindInput(); setState('MAIN_MENU'); showCar(cfg.car); requestAnimationFrame(frame); }]
   ];
   let i = 0;
   const next = () => {
@@ -59,6 +60,14 @@ function boot() {
   next();
 }
 
+// compile every shader before the first match, so joining a game does not freeze the device
+function warmUp() {
+  const cars = A.SPECS.map((s, i) => { const c = A.makeCar(i); scene.add(c); return c; });
+  renderer.setRenderTarget(pipeline.active ? pipeline.hdr : null);
+  renderer.compile(scene, camera);
+  cars.forEach(c => { scene.remove(c); A.dispose(c); });
+  renderer.setRenderTarget(null);
+}
 function buildScene() {
   scene = new T.Scene(); scene.environment = envMap; scene.fog = new T.FogExp2(0x8d7265, .0048);
   camera = new T.PerspectiveCamera(62, 1, .3, 900);

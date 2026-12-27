@@ -43,6 +43,12 @@ try {
   await until(guest, () => GAME.me.hp < GAME.me.max, 'multiplayer: damage syncs');
   const dbg = () => ({ state: GAME.state, level: GAME.level, me: [GAME.me.hp, ...GAME.me.pos.toArray().map(v => v | 0), +GAME.me.invuln.toFixed(1), GAME.me.ammo[0]], foe: [GAME.foe.hp, ...GAME.foe.pos.toArray().map(v => v | 0), +GAME.foe.invuln.toFixed(1)] });
   console.log('      host', JSON.stringify(await host.evaluate(dbg)), '\n      guest', JSON.stringify(await guest.evaluate(dbg)));
+  const linked = async () => (await host.evaluate(() => GAME.Net.connected)) && guest.evaluate(() => GAME.Net.connected && GAME.state === 'PLAYING');
+  await guest.evaluate(() => { const end = Date.now() + 12000; while (Date.now() < end); }); // frozen phone
+  await host.waitForTimeout(3000);
+  check(await linked(), 'multiplayer: survives a 12 s freeze');
+  await guest.evaluate(() => { GAME.Net.conn.close = () => {}; GAME.Net._drop('test'); }); // guest drops, host does not notice
+  await until(guest, () => GAME.Net.connected && GAME.state === 'PLAYING', 'multiplayer: guest reconnects');
   await host.close(); await guest.close();
 
   // Joystick Control Mode on a small phone, with real multi-touch
