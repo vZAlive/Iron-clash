@@ -28,9 +28,9 @@ roughnessFactor=mix(roughnessFactor,.05,wet);`)
   /* ---------- procedural sky (also the source of all environment reflections) ---------- */
   function sky(sunPower = 14) {
     const mat = new T.ShaderMaterial({
-      uniforms: { sunDir: { value: SUN }, sunPower: { value: sunPower } },
+      uniforms: { sunDir: { value: SUN }, sunPower: { value: sunPower }, tint: { value: new V3(1, 1, 1) } },
       vertexShader: 'varying vec3 d;void main(){d=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader: `varying vec3 d;uniform vec3 sunDir;uniform float sunPower;${WET}
+      fragmentShader: `varying vec3 d;uniform vec3 sunDir,tint;uniform float sunPower;${WET}
 float fbm(vec2 p){float a=.5,v=0.;for(int i=0;i<5;i++){v+=a*wNoise(p);p*=2.03;a*=.5;}return v;}
 void main(){
   vec3 r=normalize(d);float h=max(r.y,0.),s=max(dot(r,sunDir),0.);
@@ -44,7 +44,7 @@ void main(){
   col=mix(col,cloud,c*.85);
   col+=vec3(1.,.78,.46)*smoothstep(.9994,.99975,s)*sunPower*(1.-c*.7);
   if(r.y<0.) col=mix(vec3(.30,.21,.16),vec3(.05,.045,.045),min(1.,-r.y*5.));
-  gl_FragColor=vec4(col,1.);
+  gl_FragColor=vec4(col*tint,1.);
   #include <tonemapping_fragment>
   #include <encodings_fragment>
 }`,
@@ -259,7 +259,7 @@ void main(){
       const c = this.mComp.uniforms;
       c.proj.value.copy(camera.projectionMatrix); c.camWorld.value.copy(camera.matrixWorld);
       c.upView.value.set(0, 1, 0).transformDirection(camera.matrixWorldInverse);
-      c.mode.value = o.mode; c.exposure.value = o.exposure; c.time.value = (performance.now() % 1000) / 100;
+      c.ssrK.value = o.wet === 0 ? 0 : 1.15; c.mode.value = o.mode; c.exposure.value = o.exposure; c.time.value = (performance.now() % 1000) / 100;
       if (this.aoA) {
         this.mAO.uniforms.projY.value = camera.projectionMatrix.elements[5];
         this._draw(this.mAO, this.aoA);
@@ -303,31 +303,29 @@ void main(){
     // baked-style contact shadows where walls, crates and pillars meet the ground (works on every quality level)
     instanced(decal(contactTex(), 0x000000, .55), world.colliders.filter(c => c.y0 === 0).map(c => [(c.x0 + c.x1) / 2, .028, (c.z0 + c.z1) / 2, (c.x1 - c.x0 + .9) * 1.55, (c.z1 - c.z0 + .9) * 1.55]));
     // warm pools of light under the lamps
-    const lamps = [];
-    for (const x of [-9, 9]) for (let z = -100; z <= 100; z += 40) lamps.push([x * .78, 7.4, z]);
-    for (const [x, z] of [[-10, -6], [10, 8], [0, 0]]) lamps.push([-66 + x, 9.2, -62 + z]);
-    instanced(decal(A.softDot(), 0xff9a3c, .34, true), lamps.map(([x, , z]) => [x, .07, z, 13, 13]));
+    const lamps = world.lamps;
+    if (lamps.length) instanced(decal(A.softDot(), 0xff9a3c, .34, true), lamps.map(([x, , z]) => [x, .07, z, 13, 13]));
     // real point lights follow the nearest lamps (fixed count so shaders never recompile mid-game)
     const lights = Array.from({ length: 6 }, () => { const l = new T.PointLight(0xffa04a, 1.5, 26, 2); scene.add(l); return l; });
     const headlight = new T.SpotLight(0xfff0d0, 1.6, 48, .52, .7, 1.4); headlight.castShadow = false; scene.add(headlight, headlight.target);
 
     // burning oil drums
     const M = A.materials(), drumGeo = new T.CylinderGeometry(.6, .55, 1.2, 14, 1, true);
-    const fires = [[-12, -52], [15, 36], [-44, -6], [43, -20], [-20, 70], [78, 40], [-86, -34], [-58, -48]];
+    const fires = world.fires;
     const glow = fires.map(([x, z]) => {
       const d = new T.Mesh(drumGeo, M.rust); d.position.set(x, .6, z); d.castShadow = true; scene.add(d);
       world.colliders.push({ x0: x - .6, x1: x + .6, z0: z - .6, z1: z + .6, y0: 0, y1: 1.2 });
       const s = new T.Sprite(new T.SpriteMaterial({ map: A.softDot(), color: 0xff7a1e, blending: T.AdditiveBlending, depthWrite: false, opacity: .5 }));
       s.position.set(x, 1.6, z); s.scale.set(3, 3, 1); scene.add(s); return s;
     });
-    instanced(decal(A.softDot(), 0xff6a18, .45, true), fires.map(([x, z]) => [x, .075, z, 8, 8]));
+    if (fires.length) instanced(decal(A.softDot(), 0xff6a18, .45, true), fires.map(([x, z]) => [x, .075, z, 8, 8]));
     const fireLights = [0, 1].map(() => { const l = new T.PointLight(0xff6a1a, 2, 18, 2); scene.add(l); return l; });
-    const vents = [[-30, 44], [27, -44], [-66, -30], [58, 30], [8, 70]];
+    const vents = world.vents;
     for (const [x, z] of vents) { const v = new T.Mesh(new T.BoxGeometry(2, .12, 2), M.plate); v.position.set(x, .06, z); v.receiveShadow = true; scene.add(v); }
     // smokestacks beyond the wall
-    const stacks = [[-150, -70], [-150, -40], [90, 158], [160, 50]];
+    const stacks = world.stacks;
     for (const [x, z] of stacks) { const s = new T.Mesh(new T.CylinderGeometry(3, 4.2, 58, 14), M.brick); s.position.set(x, 29, z); scene.add(s); }
-    const beacons = [...stacks.map(([x, z]) => [x, 59, z]), [-48, 14.5, -100], [100, 14.5, -10]].map(([x, y, z]) => {
+    const beacons = [...stacks.map(([x, z]) => [x, 59, z]), ...(world.id === 'foundry' ? [[-48, 14.5, -100], [100, 14.5, -10]] : [])].map(([x, y, z]) => {
       const s = new T.Sprite(new T.SpriteMaterial({ map: A.softDot(), color: 0xff2a18, blending: T.AdditiveBlending, depthWrite: false }));
       s.position.set(x, y, z); s.scale.set(3.4, 3.4, 1); scene.add(s); return s;
     });
@@ -338,7 +336,7 @@ void main(){
     // drifting dust motes around the camera
     const N = 260, pos = new Float32Array(N * 3); for (let i = 0; i < N * 3; i++) pos[i] = Math.random() * 40 - 20;
     const dg = new T.BufferGeometry(); dg.setAttribute('position', new T.BufferAttribute(pos, 3));
-    const dust = new T.Points(dg, new T.PointsMaterial({ map: A.softDot(), color: 0xffcf9a, size: .14, transparent: true, opacity: .5, depthWrite: false, blending: T.AdditiveBlending }));
+    const dust = new T.Points(dg, new T.PointsMaterial({ map: A.softDot(), color: world.theme.dust, size: world.theme.snow ? .26 : .14, transparent: true, opacity: .5, depthWrite: false, blending: T.AdditiveBlending }));
     dust.frustumCulled = false; scene.add(dust);
 
     let lv = level, acc = 0;
@@ -350,9 +348,9 @@ void main(){
         near.copy(car);
         if (lv >= 2) {
           const order = lamps.slice().sort((a, b) => (a[0] - near.x) ** 2 + (a[2] - near.z) ** 2 - ((b[0] - near.x) ** 2 + (b[2] - near.z) ** 2));
-          lights.forEach((l, i) => l.visible && l.position.set(...order[i]));
+          lights.forEach((l, i) => { l.intensity = order[i] ? 1.5 : 0; if (order[i]) l.position.set(...order[i]); });
           const f = fires.slice().sort((a, b) => Math.hypot(a[0] - near.x, a[1] - near.z) - Math.hypot(b[0] - near.x, b[1] - near.z));
-          fireLights.forEach((l, i) => { l.position.set(f[i][0], 2.2, f[i][1]); l.intensity = 1.8 + Math.sin(t * 13 + i * 4) * .35 + Math.random() * .3; });
+          fireLights.forEach((l, i) => { if (!f[i]) return void (l.intensity = 0); l.position.set(f[i][0], 2.2, f[i][1]); l.intensity = 1.8 + Math.sin(t * 13 + i * 4) * .35 + Math.random() * .3; });
           fwd.set(Math.sin(yaw), 0, Math.cos(yaw));
           headlight.position.copy(car).addScaledVector(fwd, 2.3); headlight.position.y += 1;
           headlight.target.position.copy(car).addScaledVector(fwd, 18);
@@ -373,7 +371,7 @@ void main(){
         for (const b of birds) { const a = t * .12 + b.p; b.g.position.set(Math.cos(a) * b.r + 10, b.h + Math.sin(a * 3) * 2, Math.sin(a) * b.r - 10); b.g.rotation.y = -a; const f = Math.sin(t * 6 + b.p * 7) * .6; b.a.rotation.z = f; b.b.rotation.z = -f; }
         if (dust.visible) {
           const p = dg.attributes.position, c = camera.position, wrapAxis = (v, m) => m + ((v - m + 20) % 40 + 40) % 40 - 20;
-          for (let i = 0; i < N; i++) p.setXYZ(i, wrapAxis(p.getX(i) + dt * .7, c.x), Math.abs(wrapAxis(p.getY(i) + Math.sin(t + i) * dt * .2, c.y)), wrapAxis(p.getZ(i) + dt * .3, c.z));
+          for (let i = 0; i < N; i++) p.setXYZ(i, wrapAxis(p.getX(i) + dt * .7, c.x), Math.abs(wrapAxis(p.getY(i) + (world.theme.snow ? -dt * 3 : Math.sin(t + i) * dt * .2), c.y)), wrapAxis(p.getZ(i) + dt * .3, c.z));
           p.needsUpdate = true;
         }
       }

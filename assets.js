@@ -344,7 +344,7 @@ const A = (() => {
     for (let f = 0; f < 6; f++) for (let v = 0; v < 4; v++) { const i = f * 4 + v; uv.setXY(i, uv.getX(i) * dims[f][0] / unit, uv.getY(i) * dims[f][1] / unit); }
     return geo;
   }
-  function buildArena(scene, detail) {
+  function buildArena(scene, detail, id = 'foundry') {
     materials(); seed = 99;
     const colliders = [], ramps = [];
     const solid = (x, y, z, w, h, d, mat, unit = 6, collide = true) => {
@@ -353,6 +353,27 @@ const A = (() => {
       return m;
     };
     const flat = (x, z, w, d, mat, y) => { const m = new T.Mesh(new T.PlaneGeometry(w, d), mat); m.rotation.x = -Math.PI / 2; m.position.set(x, y, z); m.receiveShadow = true; scene.add(m); return m; };
+    const ramp = (x, z, w, len, h, dir, mat = M.plate, y0 = 0) => {
+      const along = dir[1] === 'x', s = dir[0] === '+' ? 1 : -1;
+      const tri = new T.Shape(); tri.moveTo(-len / 2, 0); tri.lineTo(len / 2, 0); tri.lineTo(len / 2, h); tri.closePath();
+      const g = new T.ExtrudeGeometry(tri, { depth: w, bevelEnabled: false }); g.translate(0, 0, -w / 2);
+      const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 7, uv.getY(i) / 7);
+      const m = mesh(g, mat, x, y0, z, scene); m.rotation.y = along ? (s > 0 ? 0 : Math.PI) : (s > 0 ? -Math.PI / 2 : Math.PI / 2);
+      const lip = mesh(box(.5, .12, w), M.hazard, 0, 0, 0, m); lip.position.set(len / 2 - .2, h + .02, 0);
+      ramps.push({ x0: x - (along ? len : w) / 2, x1: x + (along ? len : w) / 2, z0: z - (along ? w : len) / 2, z1: z + (along ? w : len) / 2, h, along, s, y0 });
+    };
+    const wreck = (x, z, a, t) => {
+      const w = makeCar(t); const u = w.userData; u.paint.color.set(0x4a2c1c); u.paint.roughness = .9; u.paint.clearcoat = 0; u.accent.color.set(0x222222);
+      u.tail.emissiveIntensity = 0; u.beam.visible = false; u.turret.visible = false; u.wheels[0].visible = false; u.body.rotation.z = .09;
+      w.position.set(x, -.15, z); w.rotation.y = a; scene.add(w);
+      colliders.push({ x0: x - 1.9, x1: x + 1.9, z0: z - 1.9, z1: z + 1.9, y0: 0, y1: 1.5 });
+    };
+    const build = MAPS.list[id].build;
+    if (build) {
+      const blocked = (x, z, r) => colliders.some(c => x > c.x0 - r && x < c.x1 + r && z > c.z0 - r && z < c.z1 + r) || ramps.some(c => x > c.x0 - r && x < c.x1 + r && z > c.z0 - r && z < c.z1 + r);
+      const out = build({ scene, colliders, ramps, solid, flat, ramp, mesh, wreck, blocked, M, R, rnd, half: HALF });
+      return Object.assign({ id, colliders, ramps, half: HALF, spawns: MAPS.SPAWNS, lamps: [], fires: [], vents: [], stacks: [], stars: [], theme: MAPS.list[id].theme }, out);
+    }
     flat(0, 0, HALF * 2 + 60, HALF * 2 + 60, M.ground, 0);
     flat(0, 0, 14, HALF * 2, M.road, .015); flat(0, 58, 14, HALF * 2, M.road, .02).rotation.z = Math.PI / 2;
     for (let i = -HALF + 4; i < HALF; i += 8) { flat(0, i, .35, 4, M.paintLine, .04); flat(i, 58, 4, .35, M.paintLine, .045); }
@@ -395,15 +416,6 @@ const A = (() => {
     // elevated platform with two ramps (south-east)
     solid(62, 0, 68, 30, 4, 24, M.plate, 8);
     solid(62, 4, 79.6, 30, .9, .5, M.hazard, 2); solid(76.6, 4, 68, .5, .9, 23, M.hazard, 2);
-    const ramp = (x, z, w, len, h, dir) => {
-      const along = dir[1] === 'x', s = dir[0] === '+' ? 1 : -1;
-      const tri = new T.Shape(); tri.moveTo(-len / 2, 0); tri.lineTo(len / 2, 0); tri.lineTo(len / 2, h); tri.closePath();
-      const g = new T.ExtrudeGeometry(tri, { depth: w, bevelEnabled: false }); g.translate(0, 0, -w / 2);
-      const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 7, uv.getY(i) / 7);
-      const m = mesh(g, M.plate, x, 0, z, scene); m.rotation.y = along ? (s > 0 ? 0 : Math.PI) : (s > 0 ? -Math.PI / 2 : Math.PI / 2);
-      const lip = mesh(box(.5, .12, w), M.hazard, 0, 0, 0, m); lip.position.set(len / 2 - .2, h + .02, 0);
-      ramps.push({ x0: x - (along ? len : w) / 2, x1: x + (along ? len : w) / 2, z0: z - (along ? w : len) / 2, z1: z + (along ? w : len) / 2, h, along, s });
-    };
     ramp(38, 68, 10, 18, 4, '+x'); ramp(62, 47, 10, 18, 4, '+z');
     for (const [x, z, d] of [[-22, -22, '+z'], [24, 20, '-x'], [30, -4, '+x'], [-34, 4, '-z'], [96, 20, '+z'], [-96, -10, '+z'], [20, 96, '+x']]) ramp(x, z, 7, 10, 2.6, d);
 
@@ -425,12 +437,7 @@ const A = (() => {
       solid(x + 7, 0, z, 1.6, 2.2, 3, M.plate, 2);
     }
     // wrecks
-    for (const [x, z, a, t] of [[-40, 90, .6, 0], [70, 30, 2.2, 3], [-20, -96, 4, 1], [104, 66, 1, 0], [-104, -88, 3, 3]]) {
-      const w = makeCar(t); const u = w.userData; u.paint.color.set(0x4a2c1c); u.paint.roughness = .9; u.paint.clearcoat = 0; u.accent.color.set(0x222222);
-      u.tail.emissiveIntensity = 0; u.beam.visible = false; u.turret.visible = false; u.wheels[0].visible = false; u.body.rotation.z = .09;
-      w.position.set(x, -.15, z); w.rotation.y = a; scene.add(w);
-      colliders.push({ x0: x - 1.9, x1: x + 1.9, z0: z - 1.9, z1: z + 1.9, y0: 0, y1: 1.5 });
-    }
+    for (const [x, z, a, t] of [[-40, 90, .6, 0], [70, 30, 2.2, 3], [-20, -96, 4, 1], [104, 66, 1, 0], [-104, -88, 3, 3]]) wreck(x, z, a, t);
     // lamp posts with glow, barrels, debris
     for (const x of [-9, 9]) for (let z = -100; z <= 100; z += 40) {
       solid(x, 0, z, .35, 8, .35, M.dark, 2); solid(x * .86, 7.8, z, 1.4, .2, .4, M.dark, 2, false);
@@ -449,9 +456,13 @@ const A = (() => {
       colliders.push({ x0: o.position.x - .55, x1: o.position.x + .55, z0: o.position.z - .55, z1: o.position.z + .55, y0: 0, y1: 1.5 });
     }
     barrel.castShadow = true; scene.add(barrel);
-    return { colliders, ramps, half: HALF,
-      spawns: [[0, -100, 0], [0, 100, Math.PI], [-100, 58, Math.PI / 2], [100, 58, -Math.PI / 2], [96, -100, -.7], [-100, -100, .7]],
-      pickups: [[0, 0, 0], [66, 4, 70], [-66, 0, -62], [52, 0, -50], [-52, 0, 45], [96, 0, -36], [0, 0, 58], [0, 0, -58], [-100, 0, 100], [100, 0, 100]] };
+    const lamps = [];
+    for (const x of [-9, 9]) for (let z = -100; z <= 100; z += 40) lamps.push([x * .78, 7.4, z]);
+    for (const [x, z] of [[-10, -6], [10, 8], [0, 0]]) lamps.push([-66 + x, 9.2, -62 + z]);
+    return { id, colliders, ramps, half: HALF, stars: [], theme: MAPS.list[id].theme, spawns: MAPS.SPAWNS, lamps,
+      fires: [[-12, -52], [15, 36], [-44, -6], [43, -20], [-20, 70], [78, 40], [-86, -34], [-58, -48]],
+      vents: [[-30, 44], [27, -44], [-66, -30], [58, 30], [8, 70]], stacks: [[-150, -70], [-150, -40], [90, 158], [160, 50]],
+      pickups: [[0, 0, 0], [66, 4, 70], [-66, 0, -50], [52, 0, -50], [-52, 0, 45], [96, 0, -36], [0, 0, 58], [0, 0, -58], [-100, 0, 100], [100, 0, 100]] };
   }
 
   /* ---------- power-ups ---------- */

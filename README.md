@@ -33,6 +33,9 @@ By default the free public PeerServer (matchmaking only) and Google STUN are use
 ## Controls
 W/S drive and reverse, A/D steer, Space drift, Shift boost, mouse aim, left click or F shoot, 1/2/3 or Q weapon, R reload, E mine, Esc or P pause. Touch: joystick on the left, buttons on the right, drag FIRE or empty screen to aim.
 
+## Maps
+Industrial Zone, Dust Canyon, Downtown Night, Frostbite Base and Sky Park (parkour, no weapons, 12 stars, `T` or the checkpoint button to return). Pick a map on the mode or lobby screen; online, the room creator's choice is used.
+
 ## Joystick Control Mode
 Settings > Touch controls > **Joystick mode**. One stick: up accelerates, down brakes then reverses, sideways steers. Buttons: Drift, Boost, Mine, Fire. It uses the car's main weapon; weapon swap and manual reload are only in the original layout (reload still happens by itself). The choice is saved on the device. Touch screens only.
 

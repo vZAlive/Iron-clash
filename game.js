@@ -8,7 +8,7 @@ const touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoint
 const r2 = v => Math.round(v * 100) / 100;
 
 /* ---------- settings ---------- */
-const defaults = { name: 'Driver' + (100 + Math.random() * 900 | 0), car: 0, gfx: 'auto', controls: 'classic', sfx: 80, music: 30, aim: 100, steer: 100, camDist: 100, fps: false, respawn: 15, shake: true };
+const defaults = { name: 'Driver' + (100 + Math.random() * 900 | 0), car: 0, gfx: 'auto', controls: 'classic', map: 'foundry', sfx: 80, music: 30, aim: 100, steer: 100, camDist: 100, fps: false, respawn: 15, shake: true };
 let cfg = Object.assign({}, defaults);
 try { Object.assign(cfg, JSON.parse(localStorage.getItem('ironclash') || '{}')); } catch (e) { /* storage blocked */ }
 // Auto picks a starting level from the device; the frame loop lowers it if the frame rate drops.
@@ -25,7 +25,7 @@ const WEAPONS = [
 const MINE = { cd: 8, life: 25, dmg: 240, radius: 3.2 };
 
 /* ---------- renderer & scenes ---------- */
-let renderer, scene, camera, pipeline, sun, world, fx, envMap, air;
+let renderer, scene, camera, pipeline, sun, hemi, skyMesh, mapRoot, world, fx, envMap, air, starsGot = 0, checkpoint = null;
 let garage, garageCam, garageCar = null;
 let state = 'LOADING', mode = 'free', online = false, pendingMode = 'free';
 const me = makePlayer(0), foe = makePlayer(1);
@@ -68,20 +68,64 @@ function warmUp() {
   cars.forEach(c => { scene.remove(c); A.dispose(c); });
   renderer.setRenderTarget(null);
 }
+/* ---------- maps ---------- */
+function loadMap(id) {
+  if (world && world.id === id) return;
+  if (mapRoot) { // free everything except the materials shared between maps
+    const shared = new Set([A.materials(), MAPS.mats()].flatMap(m => Object.values(m).flat()));
+    scene.remove(mapRoot);
+    mapRoot.traverse(o => { if (o.geometry && !o.isSprite) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach(m => shared.has(m) || m.dispose()); });
+  }
+  mapRoot = new T.Group(); scene.add(mapRoot);
+  world = A.buildArena(mapRoot, level > 0, id);
+  air = GFX.atmosphere(mapRoot, world, level);
+  pickups = world.pickups.map(([x, y, z], i) => {
+    const type = i % 5, mesh = A.makePickup(type); mesh.position.set(x, y, z); mapRoot.add(mesh);
+    return { i, type, x, y, z, mesh, on: true, timer: 0 };
+  });
+  world.starMeshes = world.stars.map(([x, y, z]) => { const m = makeStar(); m.position.set(x, y + 1.8, z); mapRoot.add(m); return m; });
+  applyTheme();
+}
+function makeStar() {
+  const shape = new T.Shape();
+  for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 + Math.PI / 2, r = i % 2 ? .55 : 1.3; i ? shape.lineTo(Math.cos(a) * r, Math.sin(a) * r) : shape.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
+  const g = new T.ExtrudeGeometry(shape, { depth: .3, bevelEnabled: false }); g.translate(0, 0, -.15);
+  return new T.Mesh(g, new T.MeshStandardMaterial({ color: 0xffd23d, emissive: 0xffb000, emissiveIntensity: 1.6 }));
+}
+function applyTheme() {
+  const th = world.theme, post = pipeline.supported && level > 0;
+  scene.fog.color.set(th.fog); if (post) scene.fog.color.convertSRGBToLinear(); scene.fog.density = th.density;
+  sun.color.set(th.sun); sun.intensity = th.sunI; hemi.color.set(th.hemi); hemi.groundColor.set(th.hemiGround); hemi.intensity = th.hemiI;
+  skyMesh.material.uniforms.tint.value.set(...th.sky);
+  document.body.classList.toggle('peaceful', !!world.peaceful);
+}
+function updateStars(dt) {
+  world.starMeshes.forEach(m => {
+    if (!m.visible) return;
+    m.rotation.y += dt * 2.5;
+    if (!me.alive || Math.hypot(me.pos.x - m.position.x, me.pos.z - m.position.z) > 3.4 || Math.abs(me.pos.y + 1.8 - m.position.y) > 3) return;
+    m.visible = false; starsGot++; Snd.play('pickup');
+    if (me.ground) checkpoint = { x: me.pos.x, y: me.pos.y, z: me.pos.z, yaw: me.yaw };
+    for (let i = 0; i < 24; i++) fx.fire.emit(m.position.x, m.position.y, m.position.z, (Math.random() - .5) * 10, Math.random() * 8, (Math.random() - .5) * 10, .7, .9, .1, 0xffd23d, 1, 6);
+    toast(starsGot === world.starMeshes.length ? 'ALL STARS COLLECTED!' : `STAR ${starsGot} / ${world.starMeshes.length}`);
+  });
+}
+function returnToCheckpoint() {
+  if (!world.peaceful || !inMatch() || !me.alive) return;
+  const s = world.spawns[online ? me.i : 0], c = checkpoint || { x: s[0], y: 0, z: s[1], yaw: s[2] };
+  me.pos.set(c.x, c.y, c.z); me.vel.set(0, 0, 0); me.yaw = c.yaw; me.ground = true; me.lastSkid = [null, null];
+  camYaw = c.yaw; camPos.set(c.x - Math.sin(c.yaw) * 12, c.y + 5, c.z - Math.cos(c.yaw) * 12);
+  if (state === 'PAUSED') resume();
+}
 function buildScene() {
   scene = new T.Scene(); scene.environment = envMap; scene.fog = new T.FogExp2(0x8d7265, .0048);
   camera = new T.PerspectiveCamera(62, 1, .3, 900);
-  scene.add(A.sky());
-  scene.add(new T.HemisphereLight(0x9db6e8, 0x54402e, .42));
+  skyMesh = A.sky(); scene.add(skyMesh);
+  hemi = new T.HemisphereLight(0x9db6e8, 0x54402e, .42); scene.add(hemi);
   sun = new T.DirectionalLight(0xffc48a, 2.7); sun.position.copy(GFX.SUN).multiplyScalar(80); scene.add(sun, sun.target);
   const c = sun.shadow.camera; c.left = c.bottom = -38; c.right = c.top = 38; c.far = 200; sun.shadow.bias = -.0005; sun.shadow.normalBias = .03;
-  world = A.buildArena(scene, level > 0);
   fx = new FX(scene, Math.min(level, 2));
-  air = GFX.atmosphere(scene, world, level);
-  pickups = world.pickups.map(([x, y, z], i) => {
-    const type = i % 5, mesh = A.makePickup(type); mesh.position.set(x, y, z); scene.add(mesh);
-    return { i, type, x, y, z, mesh, on: true, timer: 0 };
-  });
+  loadMap(MAPS.list[cfg.map] ? cfg.map : 'foundry');
   buildProjectilePool();
 }
 function buildGarage() {
@@ -115,7 +159,7 @@ function applySettings() {
   sun.castShadow = level > 0;
   const post = pipeline.supported && level > 0;
   renderer.toneMapping = post ? T.NoToneMapping : T.ACESFilmicToneMapping; // the post pass tone-maps HDR itself
-  scene.fog.color.set(0x8d7265); if (post) scene.fog.color.convertSRGBToLinear();
+  applyTheme();
   air.setLevel(level);
   for (const s of [scene, garage]) s.traverse(o => { if (o.material) [].concat(o.material).forEach(m => m.needsUpdate = true); });
   fx.smoke.mat.uniforms.lin.value = fx.fire.mat.uniforms.lin.value = post ? 2.2 : 1;
@@ -207,6 +251,12 @@ function bindUI() {
       else { Snd.volume(cfg.sfx / 100, cfg.music / 100); $('fps').hidden = !cfg.fps; }
     });
   }
+  on('bCheckpoint', returnToCheckpoint); on('bReset', returnToCheckpoint);
+  document.querySelectorAll('.mapList').forEach(list => Object.entries(MAPS.list).forEach(([id, m]) => {
+    const b = document.createElement('button'); b.className = 'mapBtn'; b.dataset.map = id; b.innerHTML = `<b>${m.name}</b><small>${m.note}</small>`;
+    b.addEventListener('click', () => { Snd.play('ui'); cfg.map = id; save(); markMap(); }); list.appendChild(b);
+  }));
+  markMap();
   A.SPECS.forEach((s, i) => {
     const b = document.createElement('button'); b.className = 'carTab'; b.innerHTML = `<b>${s.name}</b><small>${s.cls}</small>`;
     b.addEventListener('click', () => { Snd.play('ui'); selectCar(i); }); $('carTabs').appendChild(b);
@@ -214,6 +264,7 @@ function bindUI() {
   window.addEventListener('resize', resize);
   document.addEventListener('fullscreenchange', () => setTimeout(resize, 100));
 }
+function markMap() { document.querySelectorAll('.mapBtn').forEach(b => b.classList.toggle('sel', b.dataset.map === cfg.map)); }
 function openOverlay(n) { overlay = n; refreshScreens(); }
 function openLobby(m) {
   pendingMode = m; setState('MULTIPLAYER_LOBBY'); $('roomBox').hidden = true; lobbyBusy(false);
@@ -265,7 +316,7 @@ function hostReceive(d) {
   if (d.t === 'hello') {
     foe.name = String(d.name || 'Friend').replace(/[<>]/g, '').slice(0, 14);
     startMatch(pendingMode, 0, carId(d.car));
-    Net.send({ t: 'start', mode, name: cfg.name, car: me.type, you: carId(d.car), pickups: pickups.map(p => p.on), score });
+    Net.send({ t: 'start', mode, map: world.id, name: cfg.name, car: me.type, you: carId(d.car), pickups: pickups.map(p => p.on), score });
     sendSpawn(1);
     return;
   }
@@ -285,7 +336,7 @@ function hostReceive(d) {
 function guestReceive(d) {
   if (d.t === 'start') {
     foe.name = String(d.name || 'Host').replace(/[<>]/g, '').slice(0, 14);
-    startMatch(d.mode === 'survival' ? 'survival' : 'free', 1, carId(d.car), carId(d.you));
+    startMatch(d.mode === 'survival' ? 'survival' : 'free', 1, carId(d.car), carId(d.you), String(d.map));
     (d.pickups || []).forEach((on, i) => pickups[i] && setPickup(pickups[i], on));
     if (d.score) score = [d.score[0] | 0, d.score[1] | 0];
     return;
@@ -314,7 +365,7 @@ function sendState() {
 function receiveSnap(d) {
   const a = d.a; if (!Array.isArray(a) || a.length !== 14 || !a.every(Number.isFinite) || d.n <= foe.seq) return;
   foe.seq = d.n;
-  const h = world.half; a[0] = clamp(a[0], -h, h); a[1] = clamp(a[1], 0, 30); a[2] = clamp(a[2], -h, h);
+  const h = world.half; a[0] = clamp(a[0], -h, h); a[1] = clamp(a[1], 0, 60); a[2] = clamp(a[2], -h, h);
   foe.snaps.push({ at: performance.now(), a }); if (foe.snaps.length > 12) foe.snaps.shift();
   foe.weapon = a[13] | 0;
 }
@@ -346,14 +397,19 @@ function cleanupMatch() {
   shots.forEach(s => { s.on = false; s.mesh.visible = false; });
   pickups.forEach(p => setPickup(p, true)); fx.clearMarks(); $('netLost').hidden = true; $('feed').innerHTML = '';
 }
-function startMatch(m, myIndex, foeType, myType) {
-  cleanupMatch(); mode = m; online = m !== 'practice'; matchTime = 0; score = [0, 0]; rematchReady = [false, false];
+function startMatch(m, myIndex, foeType, myType, map = cfg.map) {
+  cleanupMatch();
+  map = MAPS.list[map] ? map : 'foundry';
+  if (map !== world.id) { loadMap(map); warmUp(); }
+  world.starMeshes.forEach(s => s.visible = true); starsGot = 0; checkpoint = null;
+  if (world.peaceful && m === 'survival') m = 'free'; // nothing to survive without weapons
+  mode = m; online = m !== 'practice'; matchTime = 0; score = [0, 0]; rematchReady = [false, false];
   me.i = myIndex; foe.i = 1 - myIndex; me.name = cfg.name;
   setCar(me, myType === undefined ? cfg.car : myType, myIndex ? 0x29b6ff : 0xff8a1f);
   if (online) setCar(foe, foeType, myIndex ? 0xff8a1f : 0x29b6ff);
   else { // practice: stationary target dummies, never presented as players
     foe.name = 'TARGETS';
-    targets = [[0, -55], [14, -66], [-16, -70]].map(([x, z], i) => {
+    targets = (world.peaceful ? [] : [[0, -55], [14, -66], [-16, -70]]).map(([x, z], i) => {
       const car = A.makeCar(i === 1 ? 2 : 0, 0xffee00); car.userData.paint.color.set(0x777044); car.position.set(x, 0, z); car.rotation.y = i; scene.add(car);
       return { target: true, pos: new V3(x, 0, z), vel: new V3(), yaw: i, hp: 600, max: 600, alive: true, car, buffs: { shield: 0 }, invuln: 0, spec: A.SPECS[0], timer: 0, name: 'Target' };
     });
@@ -363,7 +419,7 @@ function startMatch(m, myIndex, foeType, myType) {
   if (online) { const o = world.spawns[1 - myIndex]; spawn(foe, o[0], o[1], o[2]); }
   $('meName').textContent = me.name; $('foeName').textContent = foe.name;
   camYaw = me.yaw; camPos.set(me.pos.x, 6, me.pos.z - 10);
-  toast(mode === 'practice' ? 'PRACTICE: shoot the yellow targets' : mode === 'survival' ? 'SURVIVAL: one life. Make it count.' : 'FREE COMBAT: hunt your opponent');
+  toast(world.peaceful ? 'SKY PARK: drive, jump and collect the stars' : mode === 'practice' ? 'PRACTICE: shoot the yellow targets' : mode === 'survival' ? 'SURVIVAL: one life. Make it count.' : 'FREE COMBAT: hunt your opponent');
 }
 function sendSpawn(i) { // host picks the spawn point farthest from the other car
   const p = i === me.i ? me : foe, other = p === me ? foe : me;
@@ -393,8 +449,8 @@ function again() {
 function checkRematch() {
   if (!rematchReady[0] || !rematchReady[1]) { if (rematchReady[1]) toast(foe.name + ' wants a rematch'); return; }
   const sc = score.slice();
-  startMatch(mode, 0, foe.type); score = sc;
-  Net.send({ t: 'start', mode, name: cfg.name, car: me.type, you: foe.type, pickups: pickups.map(p => p.on), score });
+  startMatch(mode, 0, foe.type, undefined, world.id); score = sc;
+  Net.send({ t: 'start', mode, map: world.id, name: cfg.name, car: me.type, you: foe.type, pickups: pickups.map(p => p.on), score });
   sendSpawn(1);
 }
 
@@ -413,6 +469,7 @@ function bindInput() {
     if (e.repeat) return;
     if (e.code === 'KeyR') reload();
     if (e.code === 'KeyE') useMine();
+    if (e.code === 'KeyT') returnToCheckpoint();
     if (e.code === 'KeyQ') swap();
     if (/^Digit[123]$/.test(e.code)) setWeapon(+e.code[5] - 1);
   });
@@ -474,7 +531,7 @@ function reload() { const w = WEAPONS[me.weapon]; if (me.alive && !me.reloading 
 /* ---------- physics ---------- */
 function rampHeight(r, x, z) {
   const t = r.along ? (x - r.x0) / (r.x1 - r.x0) : (z - r.z0) / (r.z1 - r.z0);
-  return r.h * (r.s > 0 ? t : 1 - t);
+  return r.y0 + r.h * (r.s > 0 ? t : 1 - t);
 }
 function groundAt(x, z, y) {
   let g = 0;
@@ -485,7 +542,7 @@ function groundAt(x, z, y) {
 function solidAt(x, y, z) {
   if (Math.abs(x) > world.half || Math.abs(z) > world.half || y <= 0) return true;
   for (const c of world.colliders) if (x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1 && y > c.y0 && y < c.y1) return true;
-  for (const r of world.ramps) if (x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1 && y < rampHeight(r, x, z)) return true;
+  for (const r of world.ramps) if (x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1 && y > r.y0 - .4 && y < rampHeight(r, x, z)) return true;
   return false;
 }
 function hitWall(p, nx, nz, depth) {
@@ -509,7 +566,7 @@ function collide(p) {
     }
     for (const r of world.ramps) { // tall sides of ramps behave like walls
       const cx = p.pos.x + fwdX * s, cz = p.pos.z + fwdZ * s, qx = clamp(cx, r.x0, r.x1), qz = clamp(cz, r.z0, r.z1), d = Math.hypot(cx - qx, cz - qz);
-      if (d < rad && d > 1e-4 && rampHeight(r, qx, qz) > p.pos.y + 1.1) hitWall(p, (cx - qx) / d, (cz - qz) / d, rad - d);
+      if (d < rad && d > 1e-4 && r.y0 - p.pos.y < 1.6 && rampHeight(r, qx, qz) > p.pos.y + 1.1) hitWall(p, (cx - qx) / d, (cz - qz) / d, rad - d);
     }
   }
   const h = world.half - 1.5;
@@ -563,9 +620,11 @@ function drive(p, dt) {
     else { p.vel.y = clamp((g - p.pos.y) / dt, -12, 16); p.pos.y = g; }
   }
   if (!p.ground) {
+    const prevY = p.pos.y;
     p.vel.y -= 26 * dt; p.pos.y += p.vel.y * dt;
-    if (p.pos.y <= g) {
-      p.pos.y = g;
+    const floor = groundAt(p.pos.x, p.pos.z, prevY); // judged from where we were, so fast falls land on thin decks
+    if (p.pos.y <= floor) {
+      p.pos.y = floor;
       if (p.vel.y < -7) { p.susV += p.vel.y * .12; shake = Math.max(shake, -p.vel.y / 30); Snd.play('crash', clamp(-p.vel.y / 25, .2, 1)); dust(p, 14); }
       if (p.vel.y < -13) p.vel.y *= -.25; else { p.vel.y = 0; p.ground = true; }
     }
@@ -652,7 +711,7 @@ function fire(dt) { // local player's trigger handling
   const W = WEAPONS[me.weapon];
   me.cool = Math.max(0, me.cool - dt); me.mineCool = Math.max(0, me.mineCool - dt);
   if (me.reloading) { me.reloading = Math.max(0, me.reloading - dt); if (!me.reloading) me.ammo[me.weapon] = W.mag; }
-  const trigger = state === 'PLAYING' && me.alive && (mouseFire || pad.fire || fireTap > 0 || keys.KeyF);
+  const trigger = state === 'PLAYING' && me.alive && !world.peaceful && (mouseFire || pad.fire || fireTap > 0 || keys.KeyF);
   fireTap = me.weapon === 2 || !me.cool ? 0 : Math.max(0, fireTap - dt); // a quick tap is never lost between frames
   if (me.weapon === 2) { // hold to charge, release to fire
     if (trigger && !me.cool && !me.reloading && me.ammo[2] > 0) { me.charge = Math.min(1, me.charge + dt / 1.2); return; }
@@ -687,6 +746,7 @@ function fire(dt) { // local player's trigger handling
 }
 /* host-only: validate cooldown and ammo, then create the authoritative projectile */
 function hostFire(p, w, origin, dir, charge, id) {
+  if (world.peaceful) return;
   const W = WEAPONS[w], now = performance.now() / 1000;
   if (p !== me) {
     if (now < p.serverCool[w] - .06) return;
@@ -816,13 +876,13 @@ function showResult(title, sub, button, st) {
 
 /* ---------- mines, power-ups ---------- */
 function useMine() {
-  if (state !== 'PLAYING' || !me.alive || me.mineCool > 0) return;
+  if (state !== 'PLAYING' || !me.alive || me.mineCool > 0 || world.peaceful) return;
   me.mineCool = MINE.cd; Snd.play('mine');
   if (!online || Net.isHost) hostMine(me); else Net.send({ t: 'mine' });
 }
 function hostMine(p) {
   const now = performance.now() / 1000;
-  if (!p.alive || (p !== me && now < (p.mineReady || 0) - .2)) return;
+  if (!p.alive || world.peaceful || (p !== me && now < (p.mineReady || 0) - .2)) return;
   p.mineReady = now + MINE.cd;
   const x = r2(p.pos.x - Math.sin(p.yaw) * 3.6), z = r2(p.pos.z - Math.cos(p.yaw) * 3.6), y = r2(groundAt(x, z, p.pos.y)), id = 'm' + (++shotSeq);
   addMine(id, x, y, z, p.i);
@@ -905,7 +965,7 @@ function updateCamera(dt) {
   camera.lookAt(camLook);
   const fov = 62 + (me.boosting ? 13 : 0) + clamp(Math.hypot(me.vel.x, me.vel.z) - 25, 0, 30) * .25;
   camera.fov += (fov - camera.fov) * Math.min(1, dt * 5); camera.updateProjectionMatrix();
-  sun.position.copy(GFX.SUN).multiplyScalar(80).add(me.pos).setY(GFX.SUN.y * 80); sun.target.position.set(me.pos.x, 0, me.pos.z);
+  sun.position.copy(GFX.SUN).multiplyScalar(80).add(me.pos); sun.target.position.copy(me.pos);
 }
 
 /* ---------- HUD ---------- */
@@ -945,7 +1005,7 @@ function updateHUD(dt) {
   $('buffs').innerHTML = ['speed', 'shield', 'damage', 'rapid'].filter(k => me.buffs[k] > 0).map(k => `<i>${k} ${Math.ceil(me.buffs[k])}s</i>`).join('');
   const e = online ? foe : null;
   $('foeHp').style.width = e ? e.hp / e.max * 100 + '%' : '0'; $('foeBox').style.visibility = e ? '' : 'hidden';
-  $('score').textContent = mode === 'practice' ? 'PRACTICE' : mode === 'survival' ? fmt(matchTime) : `${score[me.i]} : ${score[foe.i]}`;
+  $('score').textContent = world.peaceful ? `★ ${starsGot} / ${world.starMeshes.length}` : mode === 'practice' ? 'PRACTICE' : mode === 'survival' ? fmt(matchTime) : `${score[me.i]} : ${score[foe.i]}`;
   $('conn').textContent = !online ? 'OFFLINE' : Net.connected ? `● ${Net.ping} ms` : '● DISCONNECTED'; $('conn').className = !online || Net.connected ? '' : 'bad';
   drawRadar(enemy);
 }
@@ -971,7 +1031,7 @@ function step(dt, t) {
   if (online && Net.connected && foe.car) { interpolateFoe(); if (foe.snaps.length) foe.car.visible = true; }
   for (const p of [me, foe]) { p.invuln = Math.max(0, p.invuln - dt); for (const k in p.buffs) p.buffs[k] = Math.max(0, p.buffs[k] - dt); }
   if (me.alive) drive(me, dt); else { me.vel.multiplyScalar(Math.exp(-2 * dt)); me.boosting = false; me.drift = 0; }
-  updateCamera(dt); fire(dt); updateShots(dt); updateMines(dt, authority); updatePickups(dt, authority, t);
+  updateCamera(dt); fire(dt); updateShots(dt); updateMines(dt, authority); updatePickups(dt, authority, t); updateStars(dt);
   animateCar(me, dt);
   if (online && foe.car) animateCar(foe, dt);
   for (const p of [me, foe]) if (!p.alive && p.car && p.car.visible && Math.random() < .5) { fx.smoke.emit(p.pos.x, p.pos.y + 1, p.pos.z, Math.random() - .5, 3, Math.random() - .5, 2.4, 1, 5, 0x131110, .7); fx.fire.emit(p.pos.x + Math.random() * 2 - 1, p.pos.y + 1, p.pos.z + Math.random() * 2 - 1, 0, 2, 0, .4, 1.5, .2, 0xff6a10, .9); }
@@ -998,7 +1058,7 @@ function frame(ms) {
       else if (cfg.gfx === 'auto' && level > 0) { level--; applySettings(); renderScale = .86; resize(); }
     }
     air.update(dt, t, fx, camera, me.pos, me.yaw);
-    pipeline.render(scene, camera, { mode: 0, exposure: .95 });
+    pipeline.render(scene, camera, { mode: 0, exposure: world.theme.exposure, wet: world.theme.wet });
   } else {
     Snd.drive(0, 0, 0, false, false); Snd.other(0, 0, false);
     if (garageCar) garageCar.rotation.y += dt * .4;
@@ -1012,7 +1072,7 @@ function frame(ms) {
   }
 }
 
-window.GAME = { get state() { return state; }, get level() { return level; }, get post() { return pipeline.active; }, me, foe, get score() { return score; }, keys, pad, Net, // debug / test hook
+window.GAME = { get state() { return state; }, get world() { return world; }, get stars() { return starsGot; }, get level() { return level; }, get post() { return pipeline.active; }, me, foe, get score() { return score; }, keys, pad, Net, // debug / test hook
   fire: v => mouseFire = v };
 window.addEventListener('load', boot);
 })();

@@ -98,6 +98,33 @@ try {
   check(await joy.isVisible('#tGas') && await joy.isVisible('#tBoost'), 'joystick: original controls come back');
   await joy.close();
 
+  // every map: builds, spawns and power-ups are clear, and a friend joins on the host's map
+  const h2 = await open('maps host', { viewport: { width: 900, height: 500 } });
+  for (const id of ['desert', 'city', 'frost', 'parkour', 'foundry']) {
+    await h2.click('#bPlay'); await h2.click(`#modes .mapBtn[data-map=${id}]`); await h2.click('#mPractice');
+    await h2.waitForTimeout(1500);
+    const bad = await h2.evaluate(() => {
+      const w = GAME.world, hit = (x, z, y, r) => w.colliders.some(c => y < c.y1 - .7 && y + 1.6 > c.y0 && x > c.x0 - r && x < c.x1 + r && z > c.z0 - r && z < c.z1 + r);
+      return [...w.spawns.filter(([x, z]) => hit(x, z, 0, 2.5)), ...w.pickups.filter(([x, y, z]) => hit(x, z, y, .5))];
+    });
+    check(await h2.evaluate(i => GAME.world.id === i && GAME.state === 'PLAYING', id) && !bad.length, `map ${id}: loads with clear spawns ${JSON.stringify(bad)}`);
+    await h2.click('#bPause'); await h2.click('#bLeave');
+  }
+  // parkour: climb the first ramp, take a star, return to the checkpoint
+  await h2.click('#bPlay'); await h2.click('#modes .mapBtn[data-map=parkour]'); await h2.click('#mPractice');
+  await h2.evaluate(() => { GAME.me.pos.set(40, 0, -92); GAME.me.vel.set(0, 0, 0); GAME.me.yaw = 0; GAME.keys.KeyW = true; });
+  await until(h2, () => GAME.stars >= 1 && GAME.me.pos.y > 5, 'parkour: drives up the ramp and collects a star');
+  await h2.evaluate(() => { GAME.keys.KeyW = false; GAME.me.pos.set(-20, 0, 0); });
+  await h2.keyboard.press('KeyT');
+  check(await h2.evaluate(() => GAME.me.pos.y > 5 && GAME.me.pos.x > 30), 'parkour: returns to checkpoint');
+  await h2.click('#bPause'); await h2.click('#bLeave');
+  await h2.click('#bMulti'); await h2.click('#lobby .mapBtn[data-map=desert]'); await h2.click('#bCreate');
+  await until(h2, () => GAME.state === 'WAITING_FOR_PLAYER', 'maps: room created');
+  const g2 = await open('maps guest', { viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
+  await g2.click('#bMulti'); await g2.fill('#codeIn', await h2.textContent('#roomCode')); await g2.click('#bJoin');
+  await until(g2, () => GAME.state === 'PLAYING' && GAME.world.id === 'desert', "maps: guest gets the host's map");
+  await h2.close(); await g2.close();
+
   // high-end graphics pipeline must compile without shader errors
   const gfx = await open('ultra graphics', { viewport: { width: 640, height: 360 } }, { gfx: '3' });
   await gfx.click('#bPlay'); await gfx.click('#mPractice'); await gfx.waitForTimeout(6000);

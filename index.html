@@ -34,7 +34,8 @@
 
 <section id="modes" class="screen center">
   <div class="panel">
-    <h2>Choose a mode</h2>
+    <h2>Choose map &amp; mode</h2>
+    <div class="mapList"></div>
     <button id="mFree" class="btn card"><b>Free combat</b><small>Online. No time limit, respawn and keep fighting.</small></button>
     <button id="mSurvival" class="btn card"><b>Survival combat</b><small>Online. One life each. Last car standing.</small></button>
     <button id="mPractice" class="btn card"><b>Practice</b><small>Solo. Drive around and shoot static targets.</small></button>
@@ -46,6 +47,8 @@
   <div class="panel">
     <h2>Multiplayer</h2>
     <p class="sub" id="lobbyMode"></p>
+    <div class="or">map (the room creator's choice is used)</div>
+    <div class="mapList"></div>
     <button id="bCreate" class="btn primary">Create room</button>
     <div id="roomBox" hidden><span>ROOM CODE</span><strong id="roomCode">000000</strong><button id="bCopy" class="btn small">COPY ROOM ID</button></div>
     <div class="or">or join a friend</div>
@@ -86,6 +89,7 @@
     <h4>Touch</h4>
     <p>Left stick steers. GAS, REV, DRIFT, BOOST, FIRE, MINE, SWAP and reload buttons on the right. Drag the FIRE button or empty screen to aim.</p>
     <p><b>Joystick mode</b> (choose it in Settings): one stick drives, brakes, reverses and steers. Buttons: DRIFT, BOOST, MINE, FIRE. It uses your car's main weapon.</p>
+    <p><b>Sky Park</b> is a driving map: no weapons, 12 stars to find. Grab a star while on a deck to set a checkpoint; press <kbd>T</kbd> or ↺ to return to it.</p>
     <h4>Weapons</h4>
     <p>Machine gun: fast and steady. Rockets: splash damage. Energy cannon: hold to charge, release to fire. Mines: dropped behind you, expire after 25 s.</p>
     <h4>Power-ups</h4>
@@ -99,6 +103,7 @@
     <h2>Paused</h2>
     <p class="sub">Online matches keep running while this menu is open.</p>
     <button id="bResume" class="btn primary">Resume</button>
+    <button id="bCheckpoint" class="btn">Back to checkpoint</button>
     <button id="bPauseSettings" class="btn">Settings</button>
     <button id="bPauseHelp" class="btn">Controls</button>
     <button id="bFull" class="btn">Full screen</button>
@@ -126,6 +131,7 @@
   <canvas id="radar" width="130" height="130"></canvas>
   <button id="bPause" aria-label="Pause">❚❚</button>
   <div id="fps" hidden></div>
+  <button id="bReset">↺ CHECKPOINT</button>
   <div id="cross"></div><div id="hitmark">✕</div><div id="dmgDir"><i></i></div><div id="arrow" hidden><i></i></div>
   <div id="tag" hidden><span></span><i class="mini"><u></u></i></div>
   <div id="pops"></div><div id="toast"></div><div id="feed"></div><div id="buffs"></div>
@@ -152,6 +158,7 @@
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="gfx.js"></script>
+<script src="maps.js"></script>
 <script src="assets.js"></script>
 <script src="fx.js"></script>
 <script src="audio.js"></script>
